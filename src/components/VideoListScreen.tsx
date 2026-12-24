@@ -1,7 +1,19 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { FlatList, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import type { VideoFile } from "../data/mockMedia";
-import { getVideoThumbnail } from "../services/mediaLibrary";
+import {
+  getVideoThumbnail,
+  resolveMediaSize,
+} from "../services/mediaLibrary";
 import { colors } from "../theme";
 import { formatShortDate, formatTime } from "../utils/format";
 import Icon from "./Icon";
@@ -9,36 +21,57 @@ import ListHeader, { type SortMode } from "./ListHeader";
 
 const VideoCard = memo(function VideoCard({
   video,
+  columns,
   onSelect,
   onActions,
 }: {
   video: VideoFile;
+  columns: number;
   onSelect: (video: VideoFile) => void;
   onActions: (video: VideoFile) => void;
 }) {
   const [thumbUri, setThumbUri] = useState<string | null>(
     video.thumbnailUri ?? null,
   );
+  const [sizeLabel, setSizeLabel] = useState<string>(video.size);
 
   useEffect(() => {
     let active = true;
     if (video.thumbnailUri) {
       setThumbUri(video.thumbnailUri);
-      return;
+    } else if (video.uri) {
+      getVideoThumbnail(video.uri).then((uri) => {
+        if (active && uri) setThumbUri(uri);
+      });
     }
-    if (!video.uri) return;
-    getVideoThumbnail(video.uri).then((uri) => {
-      if (active && uri) setThumbUri(uri);
-    });
+    if (!video.size && video.uri) {
+      resolveMediaSize(video.uri).then((sz) => {
+        if (active && sz) setSizeLabel(sz);
+      });
+    } else {
+      setSizeLabel(video.size);
+    }
     return () => {
       active = false;
     };
-  }, [video.uri, video.thumbnailUri]);
+  }, [video.uri, video.thumbnailUri, video.size]);
+
+  const metaLine = sizeLabel
+    ? `${sizeLabel} • ${formatShortDate(video.date)}`
+    : formatShortDate(video.date);
+
+  const cardWidthPct = `${Math.floor(100 / columns)}%` as const;
 
   return (
     <Pressable
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.card,
+        { maxWidth: cardWidthPct },
+        pressed && styles.pressed,
+      ]}
       onPress={() => onSelect(video)}
+      accessibilityRole="button"
+      accessibilityLabel={`${video.name}, ${formatTime(video.duration)}`}
     >
       <View style={styles.thumb}>
         {thumbUri ? (
@@ -51,12 +84,16 @@ const VideoCard = memo(function VideoCard({
           <View style={styles.thumbHorizon} />
         )}
         <Pressable
-          style={styles.moreButton}
-          hitSlop={8}
+          style={({ pressed }) => [
+            styles.moreButton,
+            pressed && styles.morePressed,
+          ]}
+          hitSlop={10}
           onPress={(e) => {
             e.stopPropagation();
             onActions(video);
           }}
+          accessibilityRole="button"
           accessibilityLabel={`More options for ${video.name}`}
         >
           <Icon name="more" size={16} color={colors.white} />
@@ -73,7 +110,7 @@ const VideoCard = memo(function VideoCard({
           {video.name}
         </Text>
         <Text style={styles.subtitle} numberOfLines={1}>
-          {video.size} • {formatShortDate(video.date)}
+          {metaLine}
         </Text>
       </View>
     </Pressable>
@@ -82,15 +119,19 @@ const VideoCard = memo(function VideoCard({
 
 export default memo(function VideoListScreen({
   items,
+  isScanning = false,
   hasMiniPlayer,
   onSelect,
   onActions,
 }: {
   items: VideoFile[];
+  isScanning?: boolean;
   hasMiniPlayer: boolean;
   onSelect: (video: VideoFile) => void;
   onActions: (video: VideoFile) => void;
 }) {
+  const { width } = useWindowDimensions();
+  const numColumns = width >= 900 ? 4 : width >= 600 ? 3 : 2;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortMode>("Date");
 
@@ -119,9 +160,10 @@ export default memo(function VideoListScreen({
       />
 
       <FlatList
+        key={numColumns}
         data={filtered}
         keyExtractor={(item) => item.id}
-        numColumns={2}
+        numColumns={numColumns}
         columnWrapperStyle={styles.columnWrapper}
         contentContainerStyle={[
           styles.listContent,
@@ -132,11 +174,35 @@ export default memo(function VideoListScreen({
         windowSize={7}
         removeClippedSubviews
         ListEmptyComponent={
-          <Text style={styles.emptyText}>No videos found.</Text>
+          isScanning ? (
+            <View style={styles.emptyBox}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text style={styles.emptyText}>Scanning videos…</Text>
+            </View>
+          ) : query.length > 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>No matches for "{query}"</Text>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.clearSearchBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => setQuery("")}
+                accessibilityRole="button"
+              >
+                <Text style={styles.clearSearchText}>Clear search</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>No video files found on device</Text>
+            </View>
+          )
         }
         renderItem={({ item: video }) => (
           <VideoCard
             video={video}
+            columns={numColumns}
             onSelect={onSelect}
             onActions={onActions}
           />
@@ -159,7 +225,6 @@ const styles = StyleSheet.create({
   },
   card: {
     flex: 1,
-    maxWidth: "50%",
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
@@ -168,6 +233,7 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.84,
+    transform: [{ scale: 0.985 }],
   },
   thumb: {
     aspectRatio: 16 / 9,
@@ -187,13 +253,13 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: "45%",
-    backgroundColor: "rgba(255, 136, 0, 0.08)",
+    backgroundColor: colors.accentSoft,
   },
   durationBadge: {
     position: "absolute",
     right: 6,
     bottom: 6,
-    backgroundColor: "rgba(14, 15, 19, 0.82)",
+    backgroundColor: colors.overlayHud,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 5,
@@ -208,18 +274,22 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 6,
     right: 6,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "rgba(14, 15, 19, 0.72)",
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.overlayControl,
     alignItems: "center",
     justifyContent: "center",
+  },
+  morePressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.92 }],
   },
   cardBody: {
     paddingHorizontal: 10,
     paddingVertical: 8,
     gap: 4,
-    height: 64,
+    minHeight: 64,
     justifyContent: "space-between",
   },
   title: {
@@ -233,10 +303,29 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 14,
   },
+  emptyBox: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 56,
+    gap: 12,
+    paddingHorizontal: 24,
+  },
   emptyText: {
     color: colors.textMuted,
     textAlign: "center",
-    marginTop: 48,
     fontSize: 15,
+  },
+  clearSearchBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  clearSearchText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "600",
   },
 });

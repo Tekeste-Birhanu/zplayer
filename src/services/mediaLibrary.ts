@@ -8,10 +8,13 @@ import type { MusicTrack, VideoFile } from "../data/mockMedia";
 
 const CACHE_KEY_MUSIC = "@zplayer/cache/music_v1";
 const CACHE_KEY_VIDEO = "@zplayer/cache/video_v1";
+const CACHE_KEY_THUMBS = "@zplayer/cache/thumbs_v1";
 const ACCENT = "#FF8800";
 
 const thumbnailCache = new Map<string, string>();
 const pendingThumbnails = new Map<string, Promise<string | null>>();
+const sizeCache = new Map<string, string>();
+let thumbsHydrated = false;
 
 function toIsoDate(timestampMs: number): string {
   const d = new Date(timestampMs || Date.now());
@@ -21,13 +24,24 @@ function toIsoDate(timestampMs: number): string {
   return `${y}-${m}-${day}`;
 }
 
+export function formatFileSize(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 function mapAudioAsset(asset: MediaLibrary.Asset): MusicTrack {
   return {
     id: asset.id,
     name: asset.filename || "Unknown Audio",
     uri: asset.uri,
     duration: Math.max(0, Math.round(asset.duration || 0)),
-    size: "Audio",
+    size: sizeCache.get(asset.uri) ?? "",
     date: toIsoDate(asset.creationTime || asset.modificationTime),
     color: ACCENT,
   };
@@ -39,25 +53,76 @@ function mapVideoAsset(asset: MediaLibrary.Asset): VideoFile {
     name: asset.filename || "Unknown Video",
     uri: asset.uri,
     duration: Math.max(0, Math.round(asset.duration || 0)),
-    size: "Video",
+    size: sizeCache.get(asset.uri) ?? "",
     date: toIsoDate(asset.creationTime || asset.modificationTime),
     color: ACCENT,
     thumbnailUri: thumbnailCache.get(asset.uri),
   };
 }
 
+async function hydrateThumbnailCache(): Promise<void> {
+  if (thumbsHydrated) return;
+  thumbsHydrated = true;
+  try {
+    const raw = await AsyncStorage.getItem(CACHE_KEY_THUMBS);
+    if (!raw) return;
+    const entries = JSON.parse(raw) as Record<string, string>;
+    for (const [k, v] of Object.entries(entries)) {
+      if (v) thumbnailCache.set(k, v);
+    }
+  } catch {
+    // Ignore malformed cache
+  }
+}
+
+let persistThumbTimer: ReturnType<typeof setTimeout> | null = null;
+function schedulePersistThumbnails(): void {
+  if (persistThumbTimer) clearTimeout(persistThumbTimer);
+  persistThumbTimer = setTimeout(() => {
+    const obj: Record<string, string> = {};
+    let count = 0;
+    for (const [k, v] of thumbnailCache.entries()) {
+      obj[k] = v;
+      count++;
+      if (count >= 300) break;
+    }
+    AsyncStorage.setItem(CACHE_KEY_THUMBS, JSON.stringify(obj)).catch(() => {});
+  }, 800);
+}
+
+export async function resolveMediaSize(uri: string): Promise<string> {
+  if (!uri || Platform.OS === "web") return "";
+  const cached = sizeCache.get(uri);
+  if (cached !== undefined) return cached;
+  try {
+    const file = new File(uri);
+    const formatted = formatFileSize(file.size);
+    sizeCache.set(uri, formatted);
+    return formatted;
+  } catch {
+    sizeCache.set(uri, "");
+    return "";
+  }
+}
+
 export async function loadCachedMedia(): Promise<{
   music: MusicTrack[];
   videos: VideoFile[];
 }> {
+  await hydrateThumbnailCache();
   try {
     const [rawMusic, rawVideos] = await Promise.all([
       AsyncStorage.getItem(CACHE_KEY_MUSIC),
       AsyncStorage.getItem(CACHE_KEY_VIDEO),
     ]);
+    const music = rawMusic ? (JSON.parse(rawMusic) as MusicTrack[]) : [];
+    const videos = rawVideos ? (JSON.parse(rawVideos) as VideoFile[]) : [];
     return {
-      music: rawMusic ? (JSON.parse(rawMusic) as MusicTrack[]) : [],
-      videos: rawVideos ? (JSON.parse(rawVideos) as VideoFile[]) : [],
+      music,
+      videos: videos.map((v) => ({
+        ...v,
+        thumbnailUri: v.thumbnailUri || thumbnailCache.get(v.uri),
+      })),
     };
   } catch {
     return { music: [], videos: [] };
@@ -129,10 +194,13 @@ async function fetchCategoryProgressive(
 }
 
 export async function scanDeviceMedia({
-  onUpdate,
+  onMusicUpdate,
+  onVideoUpdate,
 }: {
-  onUpdate: (music: MusicTrack[], videos: VideoFile[]) => void;
+  onMusicUpdate: (music: MusicTrack[], isComplete: boolean) => void;
+  onVideoUpdate: (videos: VideoFile[], isComplete: boolean) => void;
 }): Promise<{ music: MusicTrack[]; videos: VideoFile[] }> {
+  await hydrateThumbnailCache();
   let latestMusic: MusicTrack[] = [];
   let latestVideos: VideoFile[] = [];
 
@@ -141,22 +209,22 @@ export async function scanDeviceMedia({
       MediaLibrary.MediaType.audio,
       (assets) => {
         latestMusic = assets.map(mapAudioAsset);
-        onUpdate(latestMusic, latestVideos);
+        onMusicUpdate(latestMusic, false);
       },
       (assets) => {
         latestMusic = assets.map(mapAudioAsset);
-        onUpdate(latestMusic, latestVideos);
+        onMusicUpdate(latestMusic, true);
       },
     ),
     fetchCategoryProgressive(
       MediaLibrary.MediaType.video,
       (assets) => {
         latestVideos = assets.map(mapVideoAsset);
-        onUpdate(latestMusic, latestVideos);
+        onVideoUpdate(latestVideos, false);
       },
       (assets) => {
         latestVideos = assets.map(mapVideoAsset);
-        onUpdate(latestMusic, latestVideos);
+        onVideoUpdate(latestVideos, true);
       },
     ),
   ]);
@@ -167,6 +235,7 @@ export async function scanDeviceMedia({
 
 export async function getVideoThumbnail(uri: string): Promise<string | null> {
   if (!uri || Platform.OS === "web") return null;
+  await hydrateThumbnailCache();
   const cached = thumbnailCache.get(uri);
   if (cached) return cached;
 
@@ -179,6 +248,7 @@ export async function getVideoThumbnail(uri: string): Promise<string | null> {
   })
     .then(({ uri: thumbUri }) => {
       thumbnailCache.set(uri, thumbUri);
+      schedulePersistThumbnails();
       pendingThumbnails.delete(uri);
       return thumbUri;
     })
@@ -218,7 +288,10 @@ export async function renameMediaAsset(
   id: string,
   currentUri: string,
   nextFilename: string,
-): Promise<{ ok: true; newUri: string; newName: string } | { ok: false; needsAllFilesAccess: boolean; message: string }> {
+): Promise<
+  | { ok: true; newUri: string; newName: string }
+  | { ok: false; needsAllFilesAccess: boolean; message: string }
+> {
   if (Platform.OS === "web" || !currentUri) {
     return { ok: true, newUri: currentUri, newName: nextFilename };
   }

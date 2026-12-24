@@ -7,8 +7,6 @@ import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
-  Animated,
-  Easing,
   Platform,
   Pressable,
   StyleSheet,
@@ -53,6 +51,7 @@ export default function App() {
   const [videos, setVideos] = useState<VideoFile[]>(
     Platform.OS === "web" ? mockVideos : [],
   );
+  const [isScanning, setIsScanning] = useState(Platform.OS !== "web");
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [musicSort, setMusicSort] = useState<SortMode>("Date");
   const [musicShuffled, setMusicShuffled] = useState(false);
@@ -65,16 +64,20 @@ export default function App() {
   const [musicPosition, setMusicPosition] = useState(0);
   const [videoPosition, setVideoPosition] = useState(0);
   const [volume, setVolume] = useState(74);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [actionTarget, setActionTarget] = useState<ActionTarget | null>(null);
-  const tabAnim = useRef(new Animated.Value(1)).current;
 
   const audioPlayer = useAudioPlayer(null, { updateInterval: 250 });
   const audioStatus = useAudioPlayerStatus(audioPlayer);
   const lastAudioUriRef = useRef<string | null>(null);
 
   const loadLibrary = useCallback(async () => {
-    if (Platform.OS === "web") return;
+    if (Platform.OS === "web") {
+      setIsScanning(false);
+      return;
+    }
 
+    setIsScanning(true);
     const cached = await loadCachedMedia();
     if (cached.music.length > 0 || cached.videos.length > 0) {
       setMusic(cached.music);
@@ -84,16 +87,27 @@ export default function App() {
     const granted = await requestMediaPermissions();
     if (!granted) {
       setPermissionDenied(true);
+      setIsScanning(false);
       return;
     }
 
     setPermissionDenied(false);
-    await scanDeviceMedia({
-      onUpdate: (nextMusic, nextVideos) => {
-        if (nextMusic.length > 0) setMusic(nextMusic);
-        if (nextVideos.length > 0) setVideos(nextVideos);
-      },
-    });
+    try {
+      await scanDeviceMedia({
+        onMusicUpdate: (nextMusic, isComplete) => {
+          if (isComplete || nextMusic.length > 0) {
+            setMusic(nextMusic);
+          }
+        },
+        onVideoUpdate: (nextVideos, isComplete) => {
+          if (isComplete || nextVideos.length > 0) {
+            setVideos(nextVideos);
+          }
+        },
+      });
+    } finally {
+      setIsScanning(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -104,16 +118,6 @@ export default function App() {
     }).catch(() => {});
     loadLibrary();
   }, [loadLibrary]);
-
-  useEffect(() => {
-    tabAnim.setValue(0);
-    Animated.timing(tabAnim, {
-      toValue: 1,
-      duration: 200,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [tab, tabAnim]);
 
   const sortedMusic = useMemo(() => {
     return [...music].sort((a, b) =>
@@ -137,6 +141,7 @@ export default function App() {
   // Sync selected audio URI into expo-audio player
   useEffect(() => {
     const uri = selectedMusic?.uri || null;
+    setAudioError(null);
     if (!uri) {
       if (lastAudioUriRef.current) {
         audioPlayer.pause();
@@ -146,9 +151,13 @@ export default function App() {
     }
     if (lastAudioUriRef.current !== uri) {
       lastAudioUriRef.current = uri;
-      audioPlayer.replace(uri);
-      if (musicPlaying) {
-        audioPlayer.play();
+      try {
+        audioPlayer.replace(uri);
+        if (musicPlaying) {
+          audioPlayer.play();
+        }
+      } catch {
+        setAudioError("Unable to play this audio file.");
       }
     }
   }, [selectedMusic?.uri, musicPlaying, audioPlayer]);
@@ -207,7 +216,13 @@ export default function App() {
       return;
     }
     stepMusic(1);
-  }, [audioStatus.didJustFinish, selectedMusic?.uri, sortedMusic.length, audioPlayer, stepMusic]);
+  }, [
+    audioStatus.didJustFinish,
+    selectedMusic?.uri,
+    sortedMusic.length,
+    audioPlayer,
+    stepMusic,
+  ]);
 
   // Mock timer fallback when running on web without local URIs
   useEffect(() => {
@@ -401,7 +416,26 @@ export default function App() {
     [openActions],
   );
 
+  const openActiveMusicActions = useCallback(() => {
+    if (selectedMusic) openActions(selectedMusic, "music");
+  }, [selectedMusic, openActions]);
+
+  const openActiveVideoActions = useCallback(() => {
+    if (selectedVideo) openActions(selectedVideo, "video");
+  }, [selectedVideo, openActions]);
+
+  const openMusicModal = useCallback(() => setMusicOpen(true), []);
   const closeMusicModal = useCallback(() => setMusicOpen(false), []);
+  const dismissMiniPlayer = useCallback(() => {
+    setSelectedMusicId(null);
+    setMusicPlaying(false);
+    setMusicPosition(0);
+    audioPlayer.pause();
+  }, [audioPlayer]);
+
+  const stepPrevMusic = useCallback(() => stepMusic(-1), [stepMusic]);
+  const stepNextMusic = useCallback(() => stepMusic(1), [stepMusic]);
+
   const toggleMusicPlaying = useCallback(
     () => setMusicPlaying((value) => !value),
     [],
@@ -456,7 +490,14 @@ export default function App() {
         <StatusBar style="light" />
 
         {permissionDenied && (
-          <Pressable style={styles.permissionBanner} onPress={loadLibrary}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.permissionBanner,
+              pressed && styles.pressed,
+            ]}
+            onPress={loadLibrary}
+            accessibilityRole="button"
+          >
             <Text style={styles.permissionText}>
               Media permission is required to load your music and videos. Tap to
               grant access.
@@ -464,22 +505,7 @@ export default function App() {
           </Pressable>
         )}
 
-        <Animated.View
-          style={[
-            styles.screenArea,
-            {
-              opacity: tabAnim,
-              transform: [
-                {
-                  translateY: tabAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [6, 0],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
+        <View style={styles.screenArea}>
           <View style={[styles.tabPane, tab !== "music" && styles.hiddenPane]}>
             <MusicListScreen
               items={sortedMusic}
@@ -487,6 +513,7 @@ export default function App() {
               onSort={setMusicSort}
               activeId={selectedMusicId}
               isPlaying={musicPlaying}
+              isScanning={isScanning}
               hasMiniPlayer={showMiniPlayer}
               onSelect={selectMusic}
               onActions={openMusicActions}
@@ -495,28 +522,33 @@ export default function App() {
           <View style={[styles.tabPane, tab !== "video" && styles.hiddenPane]}>
             <VideoListScreen
               items={videos}
+              isScanning={isScanning}
               hasMiniPlayer={showMiniPlayer}
               onSelect={selectVideo}
               onActions={openVideoActions}
             />
           </View>
-        </Animated.View>
+        </View>
 
         {showMiniPlayer && selectedMusic && (
           <MiniPlayer
             track={selectedMusic}
             isPlaying={musicPlaying}
             progress={musicPosition}
-            onOpen={() => setMusicOpen(true)}
-            onPrevious={() => stepMusic(-1)}
+            onOpen={openMusicModal}
+            onPrevious={stepPrevMusic}
             onToggle={toggleMusicPlaying}
-            onNext={() => stepMusic(1)}
+            onNext={stepNextMusic}
+            onDismiss={dismissMiniPlayer}
           />
         )}
 
         <View style={styles.bottomTabs}>
           <Pressable
-            style={styles.tabButton}
+            style={({ pressed }) => [
+              styles.tabButton,
+              pressed && styles.tabPressed,
+            ]}
             onPress={() => setTab("music")}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === "music" }}
@@ -537,7 +569,10 @@ export default function App() {
           </Pressable>
 
           <Pressable
-            style={styles.tabButton}
+            style={({ pressed }) => [
+              styles.tabButton,
+              pressed && styles.tabPressed,
+            ]}
             onPress={() => setTab("video")}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === "video" }}
@@ -564,13 +599,14 @@ export default function App() {
           isPlaying={musicPlaying}
           position={musicPosition}
           shuffled={musicShuffled}
+          error={audioError}
           onClose={closeMusicModal}
           onToggle={toggleMusicPlaying}
           onSeek={seekMusic}
           onSkip={skipMusic}
           onStep={stepMusic}
           onToggleShuffle={toggleMusicShuffle}
-          onActions={() => selectedMusic && openActions(selectedMusic, "music")}
+          onActions={openActiveMusicActions}
         />
 
         <VideoPlayerScreen
@@ -585,7 +621,7 @@ export default function App() {
           onSkip={skipVideo}
           onStep={stepVideo}
           onVolume={setVolume}
-          onActions={() => selectedVideo && openActions(selectedVideo, "video")}
+          onActions={openActiveVideoActions}
         />
 
         <FileActionModals
@@ -605,17 +641,20 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   permissionBanner: {
-    backgroundColor: "rgba(255, 136, 0, 0.16)",
+    backgroundColor: colors.accentSoft,
     borderBottomWidth: 1,
     borderBottomColor: colors.accent,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
   },
   permissionText: {
     color: colors.text,
     fontSize: 13,
     fontWeight: "500",
     textAlign: "center",
+  },
+  pressed: {
+    opacity: 0.78,
   },
   screenArea: {
     flex: 1,
@@ -631,14 +670,19 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    paddingVertical: 8,
+    paddingVertical: 6,
   },
   tabButton: {
     flex: 1,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
     paddingVertical: 4,
+  },
+  tabPressed: {
+    opacity: 0.75,
+    transform: [{ scale: 0.96 }],
   },
   tabLabel: {
     color: colors.textMuted,

@@ -5,6 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   Animated,
   BackHandler,
   Easing,
@@ -60,10 +61,14 @@ function VideoPlayerContent({
   const [landscape, setLandscape] = useState(false);
   const [brightness, setBrightness] = useState(70);
   const [hud, setHud] = useState<GestureHud | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const controlsAnim = useRef(new Animated.Value(1)).current;
+  const reduceMotionRef = useRef(false);
 
   const videoSource = video?.uri ? video.uri : null;
+  const loadedUriRef = useRef<string | null>(videoSource);
+
   const player = useVideoPlayer(videoSource, (p) => {
     p.timeUpdateEventInterval = 0.25;
     p.volume = volume / 100;
@@ -72,11 +77,30 @@ function VideoPlayerContent({
   });
 
   useEffect(() => {
-    if (!videoSource) return;
-    player.replaceAsync(videoSource).then(() => {
-      if (isPlaying) player.play();
-    }).catch(() => {});
-  }, [videoSource, player]);
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((val) => {
+        reduceMotionRef.current = val;
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    setPlaybackError(null);
+    if (!videoSource) {
+      loadedUriRef.current = null;
+      return;
+    }
+    if (loadedUriRef.current === videoSource) return;
+    loadedUriRef.current = videoSource;
+    player
+      .replaceAsync(videoSource)
+      .then(() => {
+        if (isPlaying) player.play();
+      })
+      .catch(() => {
+        setPlaybackError("Unable to play this video format.");
+      });
+  }, [videoSource, player, isPlaying]);
 
   useEffect(() => {
     if (!videoSource) return;
@@ -105,36 +129,24 @@ function VideoPlayerContent({
     }
   });
 
-  const handleSeek = useCallback(
-    (nextSeconds: number) => {
-      if (videoSource) {
-        player.currentTime = nextSeconds;
-      }
-      onSeekRef.current(nextSeconds);
-    },
-    [player, videoSource],
-  );
-
-  const handleSkip = useCallback(
-    (seconds: number) => {
-      if (videoSource) {
-        const dur = Math.max(1, video?.duration ?? player.duration ?? 0);
-        const next = Math.max(0, Math.min(dur, player.currentTime + seconds));
-        player.currentTime = next;
-        onSeekRef.current(next);
-      } else {
-        onSkip(seconds);
-      }
-    },
-    [player, videoSource, video?.duration, onSkip],
-  );
+  useEventListener(player, "statusChange", ({ status, error }) => {
+    if (status === "error") {
+      setPlaybackError(error?.message || "Unable to play this video file.");
+    } else if (status === "readyToPlay") {
+      setPlaybackError(null);
+    }
+  });
 
   useEffect(() => {
     if (visible) {
+      if (reduceMotionRef.current) {
+        fadeAnim.setValue(1);
+        return;
+      }
       fadeAnim.setValue(0);
       Animated.timing(fadeAnim, {
         toValue: 1,
-        duration: 220,
+        duration: 200,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
@@ -142,6 +154,10 @@ function VideoPlayerContent({
   }, [visible, fadeAnim]);
 
   useEffect(() => {
+    if (reduceMotionRef.current) {
+      controlsAnim.setValue(controls ? 1 : 0);
+      return;
+    }
     Animated.timing(controlsAnim, {
       toValue: controls ? 1 : 0,
       duration: 180,
@@ -172,6 +188,30 @@ function VideoPlayerContent({
   durationRef.current = video?.duration ?? 0;
   onSeekRef.current = onSeek;
   onVolumeRef.current = onVolume;
+
+  const handleSeek = useCallback(
+    (nextSeconds: number) => {
+      if (videoSource) {
+        player.currentTime = nextSeconds;
+      }
+      onSeekRef.current(nextSeconds);
+    },
+    [player, videoSource],
+  );
+
+  const handleSkip = useCallback(
+    (seconds: number) => {
+      if (videoSource) {
+        const dur = Math.max(1, video?.duration ?? player.duration ?? 0);
+        const next = Math.max(0, Math.min(dur, player.currentTime + seconds));
+        player.currentTime = next;
+        onSeekRef.current(next);
+      } else {
+        onSkip(seconds);
+      }
+    },
+    [player, videoSource, video?.duration, onSkip],
+  );
 
   const clearHudTimer = useCallback(() => {
     if (hudTimerRef.current) {
@@ -260,7 +300,6 @@ function VideoPlayerContent({
 
           if (gestureModeRef.current === "seek") {
             const totalDuration = Math.max(1, durationRef.current);
-            // Full horizontal swipe = up to 90s (or full duration if shorter)
             const scrubSpan = Math.min(totalDuration, 90);
             const w = Math.max(200, canvasWidthRef.current);
             const deltaSec = Math.round((gs.dx / w) * scrubSpan);
@@ -374,10 +413,7 @@ function VideoPlayerContent({
     <Animated.View style={[styles.root, { opacity: fadeAnim }]}>
       <StatusBar hidden={landscape} style="light" />
       <View style={styles.canvas}>
-        <View
-          pointerEvents="none"
-          style={[styles.viewport, styles.viewportFull]}
-        >
+        <View pointerEvents="none" style={[styles.viewport, styles.viewportFull]}>
           {videoSource ? (
             <VideoView
               player={player}
@@ -427,6 +463,36 @@ function VideoPlayerContent({
           </View>
         )}
 
+        {playbackError && (
+          <View style={styles.errorCard}>
+            <Icon name="alert" size={24} color={colors.danger} />
+            <Text style={styles.errorTitle}>Cannot play video</Text>
+            <Text style={styles.errorMsg}>{playbackError}</Text>
+            <View style={styles.errorActions}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.errorBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={onClose}
+                accessibilityRole="button"
+              >
+                <Text style={styles.errorBtnText}>Close</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.errorBtnPrimary,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => onStep(1)}
+                accessibilityRole="button"
+              >
+                <Text style={styles.errorBtnPrimaryText}>Next video</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+
         <Animated.View
           style={[
             styles.overlays,
@@ -440,141 +506,149 @@ function VideoPlayerContent({
           ]}
           pointerEvents={controls ? "box-none" : "none"}
         >
-            {/* Top Bar */}
-            <View style={styles.topbar}>
+          {/* Top Bar */}
+          <View style={styles.topbar}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.iconBtn,
+                pressed && styles.pressed,
+              ]}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+            >
+              <Icon name="back" size={20} color={colors.white} />
+            </Pressable>
+
+            <Text style={styles.videoTitle} numberOfLines={1}>
+              {video.name}
+            </Text>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.iconBtn,
+                pressed && styles.pressed,
+              ]}
+              onPress={onActions}
+              accessibilityRole="button"
+              accessibilityLabel="Video options"
+            >
+              <Icon name="more" size={20} color={colors.white} />
+            </Pressable>
+          </View>
+
+          {/* Center Transport Controls */}
+          <View style={styles.centerStage} pointerEvents="box-none">
+            <View style={styles.transport}>
               <Pressable
                 style={({ pressed }) => [
-                  styles.iconBtn,
+                  styles.transportBtn,
                   pressed && styles.pressed,
                 ]}
-                onPress={onClose}
-                accessibilityLabel="Back"
+                onPress={() => onStep(-1)}
+                accessibilityRole="button"
+                accessibilityLabel="Previous video"
               >
-                <Icon name="back" size={20} color={colors.white} />
+                <Icon name="previous" size={24} color={colors.white} />
               </Pressable>
 
-              <Text style={styles.videoTitle} numberOfLines={1}>
-                {video.name}
+              <Pressable
+                style={({ pressed }) => [
+                  styles.transportBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => handleSkip(-10)}
+                accessibilityRole="button"
+                accessibilityLabel="Back 10 seconds"
+              >
+                <Icon name="rewind10" size={24} color={colors.white} />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.playPrimary,
+                  pressed && styles.pressed,
+                ]}
+                onPress={onToggle}
+                accessibilityRole="button"
+                accessibilityLabel={isPlaying ? "Pause" : "Play"}
+              >
+                <Icon
+                  name={isPlaying ? "pause" : "play"}
+                  size={28}
+                  color={colors.bg}
+                />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.transportBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => handleSkip(10)}
+                accessibilityRole="button"
+                accessibilityLabel="Forward 10 seconds"
+              >
+                <Icon name="forward10" size={24} color={colors.white} />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.transportBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => onStep(1)}
+                accessibilityRole="button"
+                accessibilityLabel="Next video"
+              >
+                <Icon name="next" size={24} color={colors.white} />
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Bottom VLC-style Horizontal Progress Bar + Floating Orientation Button */}
+          <View style={styles.bottomDock}>
+            <View style={styles.floatingRow} pointerEvents="box-none">
+              <Pressable
+                style={({ pressed }) => [
+                  styles.floatingRotateBtn,
+                  landscape && styles.floatingRotateBtnActive,
+                  pressed && styles.pressed,
+                ]}
+                onPress={toggleOrientation}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  landscape ? "Switch to portrait" : "Switch to landscape"
+                }
+              >
+                <Icon
+                  name="rotate"
+                  size={20}
+                  color={landscape ? colors.bg : colors.white}
+                />
+              </Pressable>
+            </View>
+
+            <View style={styles.timeHeader}>
+              <Text style={styles.timeText}>{formatTime(position)}</Text>
+              <Text style={[styles.timeText, styles.timeRight]}>
+                {formatTime(video.duration)}
               </Text>
-
-              <Pressable
-                style={({ pressed }) => [
-                  styles.iconBtn,
-                  pressed && styles.pressed,
-                ]}
-                onPress={onActions}
-                accessibilityLabel="Video options"
-              >
-                <Icon name="more" size={20} color={colors.white} />
-              </Pressable>
             </View>
 
-            {/* Center Transport Controls */}
-            <View style={styles.centerStage} pointerEvents="box-none">
-              <View style={styles.transport}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.transportBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => onStep(-1)}
-                  accessibilityLabel="Previous video"
-                >
-                  <Icon name="previous" size={24} color={colors.white} />
-                </Pressable>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.transportBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => handleSkip(-10)}
-                  accessibilityLabel="Back 10 seconds"
-                >
-                  <Icon name="rewind10" size={24} color={colors.white} />
-                </Pressable>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.playPrimary,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={onToggle}
-                  accessibilityLabel={isPlaying ? "Pause" : "Play"}
-                >
-                  <Icon
-                    name={isPlaying ? "pause" : "play"}
-                    size={28}
-                    color={colors.bg}
-                  />
-                </Pressable>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.transportBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => handleSkip(10)}
-                  accessibilityLabel="Forward 10 seconds"
-                >
-                  <Icon name="forward10" size={24} color={colors.white} />
-                </Pressable>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.transportBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => onStep(1)}
-                  accessibilityLabel="Next video"
-                >
-                  <Icon name="next" size={24} color={colors.white} />
-                </Pressable>
-              </View>
-            </View>
-
-            {/* Bottom VLC-style Horizontal Progress Bar + Floating Orientation Button */}
-            <View style={styles.bottomDock}>
-              <View style={styles.floatingRow} pointerEvents="box-none">
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.floatingRotateBtn,
-                    landscape && styles.floatingRotateBtnActive,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={toggleOrientation}
-                  accessibilityLabel={
-                    landscape ? "Switch to portrait" : "Switch to landscape"
-                  }
-                >
-                  <Icon
-                    name="rotate"
-                    size={20}
-                    color={landscape ? colors.bg : colors.white}
-                  />
-                </Pressable>
-              </View>
-
-              <View style={styles.timeHeader}>
-                <Text style={styles.timeText}>{formatTime(position)}</Text>
-                <Text style={[styles.timeText, styles.timeRight]}>
-                  {formatTime(video.duration)}
-                </Text>
-              </View>
-
-              <SeekBar
-                value={position}
-                max={video.duration}
-                onChange={handleSeek}
-                trackHeight={4}
-                thumbSize={16}
-                activeColor={colors.accent}
-                trackColor="rgba(255, 255, 255, 0.28)"
-                thumbColor={colors.accent}
-                accessibilityLabel="Video position"
-              />
-            </View>
-          </Animated.View>
+            <SeekBar
+              value={position}
+              max={video.duration}
+              onChange={handleSeek}
+              trackHeight={4}
+              thumbSize={16}
+              activeColor={colors.accent}
+              trackColor={colors.overlayTrack}
+              thumbColor={colors.accent}
+              accessibilityLabel="Video position"
+            />
+          </View>
+        </Animated.View>
       </View>
     </Animated.View>
   );
@@ -598,21 +672,21 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 20,
-    backgroundColor: "#000000",
+    backgroundColor: colors.black,
   },
   root: {
     flex: 1,
-    backgroundColor: "#000000",
+    backgroundColor: colors.black,
   },
   canvas: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#000000",
+    backgroundColor: colors.black,
   },
   viewport: {
     width: "100%",
-    backgroundColor: "#0C0D12",
+    backgroundColor: colors.videoBg,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -642,7 +716,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    backgroundColor: "rgba(18, 20, 26, 0.9)",
+    backgroundColor: colors.overlayHud,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 999,
@@ -653,7 +727,7 @@ const styles = StyleSheet.create({
     width: 96,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "rgba(255, 255, 255, 0.24)",
+    backgroundColor: colors.overlayTrack,
     overflow: "hidden",
   },
   hudFill: {
@@ -679,6 +753,59 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontWeight: "600",
   },
+  errorCard: {
+    position: "absolute",
+    zIndex: 12,
+    width: "82%",
+    maxWidth: 340,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 16,
+    padding: 20,
+    alignItems: "center",
+    gap: 8,
+  },
+  errorTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  errorMsg: {
+    color: colors.textMuted,
+    fontSize: 13,
+    textAlign: "center",
+  },
+  errorActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 8,
+  },
+  errorBtn: {
+    paddingHorizontal: 16,
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    justifyContent: "center",
+  },
+  errorBtnText: {
+    color: colors.textMuted,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  errorBtnPrimary: {
+    paddingHorizontal: 16,
+    minHeight: 44,
+    borderRadius: 12,
+    backgroundColor: colors.accent,
+    justifyContent: "center",
+  },
+  errorBtnPrimaryText: {
+    color: colors.bg,
+    fontSize: 13,
+    fontWeight: "600",
+  },
   overlays: {
     position: "absolute",
     top: 0,
@@ -686,10 +813,11 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 5,
-    backgroundColor: "rgba(0, 0, 0, 0.38)",
+    backgroundColor: colors.overlayScrim,
   },
   pressed: {
     opacity: 0.72,
+    transform: [{ scale: 0.96 }],
   },
   topbar: {
     flexDirection: "row",
@@ -697,10 +825,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   iconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "rgba(24, 26, 32, 0.84)",
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.overlayControl,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -725,7 +853,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: "rgba(24, 26, 32, 0.76)",
+    backgroundColor: colors.overlayTransport,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -744,13 +872,13 @@ const styles = StyleSheet.create({
   floatingRow: {
     position: "absolute",
     right: 0,
-    bottom: 60,
+    bottom: 64,
   },
   floatingRotateBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "rgba(24, 26, 32, 0.88)",
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.overlayControl,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: "center",

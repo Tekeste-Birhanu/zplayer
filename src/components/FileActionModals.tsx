@@ -112,16 +112,25 @@ export default function FileActionModals({
             </Text>
 
             <Pressable
-              style={styles.sheetAction}
+              style={({ pressed }) => [
+                styles.sheetAction,
+                pressed && styles.btnPressed,
+              ]}
               onPress={() => setStage("rename")}
+              accessibilityRole="button"
             >
               <Icon name="rename" size={20} color={colors.text} />
               <Text style={styles.sheetActionText}>Rename</Text>
             </Pressable>
 
             <Pressable
-              style={[styles.sheetAction, styles.sheetDanger]}
+              style={({ pressed }) => [
+                styles.sheetAction,
+                styles.sheetDanger,
+                pressed && styles.btnPressed,
+              ]}
               onPress={() => setStage("delete")}
+              accessibilityRole="button"
             >
               <Icon name="trash" size={20} color={colors.danger} />
               <Text style={[styles.sheetActionText, { color: colors.danger }]}>
@@ -129,7 +138,14 @@ export default function FileActionModals({
               </Text>
             </Pressable>
 
-            <Pressable style={styles.sheetCancel} onPress={onClose}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.sheetCancel,
+                pressed && styles.btnPressed,
+              ]}
+              onPress={onClose}
+              accessibilityRole="button"
+            >
               <Text style={styles.sheetCancelText}>Cancel</Text>
             </Pressable>
             </Pressable>
@@ -164,16 +180,25 @@ export default function FileActionModals({
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
             <View style={styles.dialogActions}>
-              <Pressable style={styles.btnSecondary} onPress={onClose}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.btnSecondary,
+                  pressed && styles.btnPressed,
+                ]}
+                onPress={onClose}
+                accessibilityRole="button"
+              >
                 <Text style={styles.btnSecondaryText}>Cancel</Text>
               </Pressable>
               <Pressable
-                style={[
+                style={({ pressed }) => [
                   styles.btnPrimary,
                   !trimmed && styles.btnDisabled,
+                  pressed && trimmed && styles.btnPressed,
                 ]}
                 disabled={!trimmed}
                 onPress={save}
+                accessibilityRole="button"
               >
                 <Text style={styles.btnPrimaryText}>Save</Text>
               </Pressable>
@@ -193,15 +218,26 @@ export default function FileActionModals({
             </Text>
 
             <View style={styles.dialogActions}>
-              <Pressable style={styles.btnSecondary} onPress={onClose}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.btnSecondary,
+                  pressed && styles.btnPressed,
+                ]}
+                onPress={onClose}
+                accessibilityRole="button"
+              >
                 <Text style={styles.btnSecondaryText}>Cancel</Text>
               </Pressable>
               <Pressable
-                style={styles.btnDanger}
+                style={({ pressed }) => [
+                  styles.btnDanger,
+                  pressed && styles.btnPressed,
+                ]}
                 onPress={() => {
                   onDelete(target);
                   onClose();
                 }}
+                accessibilityRole="button"
               >
                 <Text style={styles.btnDangerText}>Delete</Text>
               </Pressable>
@@ -220,8 +256,12 @@ const styles = StyleSheet.create({
   },
   scrim: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.65)",
+    backgroundColor: colors.scrim,
     justifyContent: "flex-end",
+  },
+  btnPressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.97 }],
   },
   sheet: {
     width: "100%",
@@ -365,7 +405,8 @@ const styles = StyleSheet.create({
   },
   btnSecondary: {
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
@@ -377,7 +418,8 @@ const styles = StyleSheet.create({
   },
   btnPrimary: {
     paddingHorizontal: 18,
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: 12,
     backgroundColor: colors.accent,
   },
@@ -388,7 +430,8 @@ const styles = StyleSheet.create({
   },
   btnDanger: {
     paddingHorizontal: 18,
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: 12,
     backgroundColor: colors.danger,
   },

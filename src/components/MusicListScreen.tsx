@@ -1,5 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Animated,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import type { MusicTrack } from "../data/mockMedia";
 import { colors } from "../theme";
 import { formatTime } from "../utils/format";
@@ -7,21 +16,28 @@ import Icon from "./Icon";
 import ListHeader, { type SortMode } from "./ListHeader";
 import MediaArtwork from "./MediaArtwork";
 
+const ROW_HEIGHT = 64;
+
 function EqualizerBars({ playing }: { playing: boolean }) {
   const b1 = useRef(new Animated.Value(0.6)).current;
   const b2 = useRef(new Animated.Value(1)).current;
   const b3 = useRef(new Animated.Value(0.45)).current;
+  const [reduceMotion, setReduceMotion] = useState(false);
 
   useEffect(() => {
-    if (!playing) {
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then(setReduceMotion)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!playing || reduceMotion) {
       b1.stopAnimation();
       b2.stopAnimation();
       b3.stopAnimation();
-      Animated.parallel([
-        Animated.timing(b1, { toValue: 0.4, duration: 180, useNativeDriver: true }),
-        Animated.timing(b2, { toValue: 0.55, duration: 180, useNativeDriver: true }),
-        Animated.timing(b3, { toValue: 0.35, duration: 180, useNativeDriver: true }),
-      ]).start();
+      b1.setValue(playing ? 0.7 : 0.4);
+      b2.setValue(playing ? 1.0 : 0.55);
+      b3.setValue(playing ? 0.55 : 0.35);
       return;
     }
 
@@ -44,7 +60,7 @@ function EqualizerBars({ playing }: { playing: boolean }) {
       a2.stop();
       a3.stop();
     };
-  }, [playing, b1, b2, b3]);
+  }, [playing, reduceMotion, b1, b2, b3]);
 
   return (
     <View style={styles.eqWrap}>
@@ -54,8 +70,6 @@ function EqualizerBars({ playing }: { playing: boolean }) {
     </View>
   );
 }
-
-const ROW_HEIGHT = 64;
 
 const MusicRow = memo(function MusicRow({
   track,
@@ -78,6 +92,9 @@ const MusicRow = memo(function MusicRow({
         pressed && styles.pressed,
       ]}
       onPress={() => onSelect(track)}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={`${track.name}, ${formatTime(track.duration)}`}
     >
       <MediaArtwork color={track.color} size={44} active={active} />
 
@@ -96,9 +113,13 @@ const MusicRow = memo(function MusicRow({
       {active && <EqualizerBars playing={isPlaying} />}
 
       <Pressable
-        style={styles.moreButton}
+        style={({ pressed }) => [
+          styles.moreButton,
+          pressed && styles.morePressed,
+        ]}
         hitSlop={{ top: 4, bottom: 4, left: 8, right: 8 }}
         onPress={() => onActions(track)}
+        accessibilityRole="button"
         accessibilityLabel={`More options for ${track.name}`}
       >
         <Icon name="more" size={18} color={colors.textMuted} />
@@ -113,6 +134,7 @@ export default memo(function MusicListScreen({
   onSort,
   activeId,
   isPlaying,
+  isScanning = false,
   hasMiniPlayer,
   onSelect,
   onActions,
@@ -122,6 +144,7 @@ export default memo(function MusicListScreen({
   onSort: (mode: SortMode) => void;
   activeId: string | null;
   isPlaying: boolean;
+  isScanning?: boolean;
   hasMiniPlayer: boolean;
   onSelect: (track: MusicTrack) => void;
   onActions: (track: MusicTrack) => void;
@@ -133,6 +156,15 @@ export default memo(function MusicListScreen({
     const q = query.toLowerCase();
     return items.filter((item) => item.name.toLowerCase().includes(q));
   }, [items, query]);
+
+  const getItemLayout = useCallback(
+    (_: ArrayLike<MusicTrack> | null | undefined, index: number) => ({
+      length: ROW_HEIGHT,
+      offset: ROW_HEIGHT * index,
+      index,
+    }),
+    [],
+  );
 
   return (
     <View style={styles.screen}>
@@ -156,16 +188,32 @@ export default memo(function MusicListScreen({
         maxToRenderPerBatch={12}
         windowSize={7}
         removeClippedSubviews
-        getItemLayout={useCallback(
-          (_: ArrayLike<MusicTrack> | null | undefined, index: number) => ({
-            length: ROW_HEIGHT,
-            offset: ROW_HEIGHT * index,
-            index,
-          }),
-          [],
-        )}
+        getItemLayout={getItemLayout}
         ListEmptyComponent={
-          <Text style={styles.emptyText}>No tracks found.</Text>
+          isScanning ? (
+            <View style={styles.emptyBox}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text style={styles.emptyText}>Scanning music…</Text>
+            </View>
+          ) : query.length > 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>No matches for "{query}"</Text>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.clearSearchBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => setQuery("")}
+                accessibilityRole="button"
+              >
+                <Text style={styles.clearSearchText}>Clear search</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>No music files found on device</Text>
+            </View>
+          )
         }
         renderItem={({ item: track }) => (
           <MusicRow
@@ -199,10 +247,10 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   rowActive: {
-    backgroundColor: "rgba(255, 136, 0, 0.12)",
+    backgroundColor: colors.activeRowTint,
   },
   pressed: {
-    opacity: 0.75,
+    opacity: 0.78,
   },
   rowCopy: {
     flex: 1,
@@ -240,11 +288,35 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginRight: -6,
+    borderRadius: 18,
+  },
+  morePressed: {
+    opacity: 0.65,
+    transform: [{ scale: 0.94 }],
+  },
+  emptyBox: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 56,
+    gap: 12,
+    paddingHorizontal: 24,
   },
   emptyText: {
     color: colors.textMuted,
     textAlign: "center",
-    marginTop: 48,
     fontSize: 15,
+  },
+  clearSearchBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  clearSearchText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "600",
   },
 });

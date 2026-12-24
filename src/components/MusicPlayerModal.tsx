@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   Animated,
   BackHandler,
-  Dimensions,
   Easing,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MusicTrack } from "../data/mockMedia";
+import { resolveMediaSize } from "../services/mediaLibrary";
 import { colors } from "../theme";
 import { formatShortDate, formatTime } from "../utils/format";
 import Icon from "./Icon";
@@ -23,6 +25,7 @@ export default function MusicPlayerModal({
   isPlaying,
   position,
   shuffled,
+  error,
   onClose,
   onToggle,
   onSeek,
@@ -36,6 +39,7 @@ export default function MusicPlayerModal({
   isPlaying: boolean;
   position: number;
   shuffled: boolean;
+  error?: string | null;
   onClose: () => void;
   onToggle: () => void;
   onSeek: (value: number) => void;
@@ -45,16 +49,50 @@ export default function MusicPlayerModal({
   onActions: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [mounted, setMounted] = useState(visible && Boolean(track));
+  const [sizeLabel, setSizeLabel] = useState(track?.size ?? "");
   const slideAnim = useRef(new Animated.Value(0)).current;
   const wasVisibleRef = useRef(false);
-  const screenHeight = Dimensions.get("window").height;
+  const reduceMotionRef = useRef(false);
+
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((val) => {
+        reduceMotionRef.current = val;
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!track) return;
+    if (track.size) {
+      setSizeLabel(track.size);
+    } else if (track.uri) {
+      setSizeLabel("");
+      resolveMediaSize(track.uri).then((sz) => {
+        if (active && sz) setSizeLabel(sz);
+      });
+    } else {
+      setSizeLabel("");
+    }
+    return () => {
+      active = false;
+    };
+  }, [track]);
 
   const animateClose = useCallback(() => {
+    if (reduceMotionRef.current) {
+      slideAnim.setValue(0);
+      setMounted(false);
+      onClose();
+      return;
+    }
     Animated.timing(slideAnim, {
       toValue: 0,
-      duration: 220,
-      easing: Easing.in(Easing.cubic),
+      duration: 190,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start(({ finished }) => {
       if (finished) {
@@ -69,19 +107,28 @@ export default function MusicPlayerModal({
     if (shouldShow && !wasVisibleRef.current) {
       wasVisibleRef.current = true;
       setMounted(true);
+      if (reduceMotionRef.current) {
+        slideAnim.setValue(1);
+        return;
+      }
       slideAnim.setValue(0);
       Animated.timing(slideAnim, {
         toValue: 1,
-        duration: 260,
+        duration: 240,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
     } else if (!shouldShow && wasVisibleRef.current) {
       wasVisibleRef.current = false;
+      if (reduceMotionRef.current) {
+        slideAnim.setValue(0);
+        setMounted(false);
+        return;
+      }
       Animated.timing(slideAnim, {
         toValue: 0,
-        duration: 200,
-        easing: Easing.in(Easing.cubic),
+        duration: 190,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start(({ finished }) => {
         if (finished) setMounted(false);
@@ -100,6 +147,11 @@ export default function MusicPlayerModal({
 
   if (!mounted || !track) return null;
 
+  const artSize = windowHeight < 680 ? 156 : windowHeight < 760 ? 188 : 212;
+  const metaLine = sizeLabel
+    ? `${sizeLabel} • ${formatShortDate(track.date)}`
+    : formatShortDate(track.date);
+
   return (
     <Animated.View
       style={[
@@ -112,7 +164,7 @@ export default function MusicPlayerModal({
             {
               translateY: slideAnim.interpolate({
                 inputRange: [0, 1],
-                outputRange: [screenHeight * 0.25, 0],
+                outputRange: [windowHeight * 0.22, 0],
               }),
             },
           ],
@@ -120,127 +172,171 @@ export default function MusicPlayerModal({
       ]}
     >
       <View style={styles.container}>
-          <View style={styles.topbar}>
-            <Pressable
-              style={styles.iconButton}
-              onPress={animateClose}
-              accessibilityLabel="Collapse player"
-            >
-              <Icon name="arrowDown" size={24} color={colors.text} />
-            </Pressable>
-            <Text style={styles.topbarLabel}>Now playing</Text>
-            <Pressable
-              style={styles.iconButton}
-              onPress={onActions}
-              accessibilityLabel="Track options"
-            >
-              <Icon name="more" size={22} color={colors.text} />
-            </Pressable>
-          </View>
+        <View style={styles.topbar}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.btnPressed,
+            ]}
+            onPress={animateClose}
+            accessibilityRole="button"
+            accessibilityLabel="Collapse player"
+          >
+            <Icon name="arrowDown" size={24} color={colors.text} />
+          </Pressable>
+          <Text style={styles.topbarLabel}>Now playing</Text>
+          <Pressable
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.btnPressed,
+            ]}
+            onPress={onActions}
+            accessibilityRole="button"
+            accessibilityLabel="Track options"
+          >
+            <Icon name="more" size={22} color={colors.text} />
+          </Pressable>
+        </View>
 
-          <View style={styles.body}>
-            <View style={styles.artStage}>
-              <MediaArtwork color={track.color} large />
-            </View>
+        <View style={styles.body}>
+          <View style={styles.heroCard}>
+            <MediaArtwork color={track.color} large size={artSize} />
 
             <View style={styles.heading}>
               <Text style={styles.title} numberOfLines={2}>
                 {track.name}
               </Text>
-              <Text style={styles.subtitle}>
-                {track.size} • {formatShortDate(track.date)}
-              </Text>
+              <Text style={styles.subtitle}>{metaLine}</Text>
             </View>
 
-            <View style={styles.seekBlock}>
-              <SeekBar
-                value={position}
-                max={track.duration}
-                onChange={onSeek}
-                trackHeight={6}
-                thumbSize={18}
-                activeColor={colors.accent}
-                trackColor={colors.border}
-                thumbColor={colors.accent}
-                accessibilityLabel="Track position"
-              />
-              <View style={styles.timeRow}>
-                <Text style={styles.timeText}>{formatTime(position)}</Text>
-                <Text style={styles.timeText}>
-                  -{formatTime(track.duration - position)}
+            {error ? (
+              <View style={styles.errorBanner}>
+                <Icon name="alert" size={16} color={colors.danger} />
+                <Text style={styles.errorText} numberOfLines={2}>
+                  {error}
                 </Text>
               </View>
-            </View>
+            ) : null}
+          </View>
 
-            <View style={styles.transport}>
-              <Pressable
-                style={styles.transportBtn}
-                onPress={() => onStep(-1)}
-                accessibilityLabel="Previous track"
-              >
-                <Icon name="previous" size={24} color={colors.text} />
-              </Pressable>
-
-              <Pressable
-                style={styles.transportBtn}
-                onPress={() => onSkip(-10)}
-                accessibilityLabel="Back 10 seconds"
-              >
-                <Icon name="rewind10" size={24} color={colors.text} />
-              </Pressable>
-
-              <Pressable
-                style={styles.transportPrimary}
-                onPress={onToggle}
-                accessibilityLabel={isPlaying ? "Pause" : "Play"}
-              >
-                <Icon
-                  name={isPlaying ? "pause" : "play"}
-                  size={28}
-                  color={colors.bg}
-                />
-              </Pressable>
-
-              <Pressable
-                style={styles.transportBtn}
-                onPress={() => onSkip(10)}
-                accessibilityLabel="Forward 10 seconds"
-              >
-                <Icon name="forward10" size={24} color={colors.text} />
-              </Pressable>
-
-              <Pressable
-                style={styles.transportBtn}
-                onPress={() => onStep(1)}
-                accessibilityLabel="Next track"
-              >
-                <Icon name="next" size={24} color={colors.text} />
-              </Pressable>
-            </View>
-
-            <View style={styles.modeRow}>
-              <Pressable
-                style={[styles.modePill, shuffled && styles.modePillActive]}
-                onPress={onToggleShuffle}
-                accessibilityLabel={
-                  shuffled ? "Shuffle on, tap for sequential order" : "In order, tap to shuffle"
-                }
-              >
-                <Icon
-                  name={shuffled ? "shuffle" : "order"}
-                  size={18}
-                  color={shuffled ? colors.accent : colors.textMuted}
-                />
-                <Text
-                  style={[styles.modeText, shuffled && styles.modeTextActive]}
-                >
-                  {shuffled ? "Shuffle" : "In order"}
-                </Text>
-              </Pressable>
+          <View style={styles.seekBlock}>
+            <SeekBar
+              value={position}
+              max={track.duration}
+              onChange={onSeek}
+              trackHeight={6}
+              thumbSize={18}
+              activeColor={colors.accent}
+              trackColor={colors.border}
+              thumbColor={colors.accent}
+              accessibilityLabel="Track position"
+            />
+            <View style={styles.timeRow}>
+              <Text style={styles.timeText}>{formatTime(position)}</Text>
+              <Text style={styles.timeText}>
+                -{formatTime(track.duration - position)}
+              </Text>
             </View>
           </View>
+
+          <View style={styles.transport}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.transportBtn,
+                pressed && styles.btnPressed,
+              ]}
+              onPress={() => onStep(-1)}
+              accessibilityRole="button"
+              accessibilityLabel="Previous track"
+            >
+              <Icon name="previous" size={24} color={colors.text} />
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.transportBtn,
+                pressed && styles.btnPressed,
+              ]}
+              onPress={() => onSkip(-10)}
+              accessibilityRole="button"
+              accessibilityLabel="Back 10 seconds"
+            >
+              <Icon name="rewind10" size={24} color={colors.text} />
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.transportPrimary,
+                pressed && styles.btnPressed,
+              ]}
+              onPress={onToggle}
+              accessibilityRole="button"
+              accessibilityLabel={isPlaying ? "Pause" : "Play"}
+            >
+              <Icon
+                name={isPlaying ? "pause" : "play"}
+                size={28}
+                color={colors.bg}
+              />
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.transportBtn,
+                pressed && styles.btnPressed,
+              ]}
+              onPress={() => onSkip(10)}
+              accessibilityRole="button"
+              accessibilityLabel="Forward 10 seconds"
+            >
+              <Icon name="forward10" size={24} color={colors.text} />
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.transportBtn,
+                pressed && styles.btnPressed,
+              ]}
+              onPress={() => onStep(1)}
+              accessibilityRole="button"
+              accessibilityLabel="Next track"
+            >
+              <Icon name="next" size={24} color={colors.text} />
+            </Pressable>
+          </View>
+
+          <View style={styles.modeRow}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.modePill,
+                shuffled && styles.modePillActive,
+                pressed && styles.btnPressed,
+              ]}
+              hitSlop={4}
+              onPress={onToggleShuffle}
+              accessibilityRole="button"
+              accessibilityState={{ selected: shuffled }}
+              accessibilityLabel={
+                shuffled
+                  ? "Shuffle on, tap for sequential order"
+                  : "In order, tap to shuffle"
+              }
+            >
+              <Icon
+                name={shuffled ? "shuffle" : "order"}
+                size={18}
+                color={shuffled ? colors.accent : colors.textMuted}
+              />
+              <Text
+                style={[styles.modeText, shuffled && styles.modeTextActive]}
+              >
+                {shuffled ? "Shuffle" : "In order"}
+              </Text>
+            </Pressable>
+          </View>
         </View>
-      </Animated.View>
+      </View>
+    </Animated.View>
   );
 }
 
@@ -257,23 +353,27 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     paddingHorizontal: 20,
-    paddingBottom: 24,
+    paddingBottom: 16,
   },
   topbar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingVertical: 10,
+    paddingVertical: 8,
   },
   iconButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  btnPressed: {
+    opacity: 0.75,
+    transform: [{ scale: 0.96 }],
   },
   topbarLabel: {
     color: colors.textMuted,
@@ -284,19 +384,25 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "space-evenly",
   },
-  artStage: {
+  heroCard: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 8,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 24,
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    gap: 16,
   },
   heading: {
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
+    gap: 4,
+    paddingHorizontal: 8,
   },
   title: {
     color: colors.text,
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: "600",
     textAlign: "center",
   },
@@ -304,13 +410,28 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 13,
   },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: colors.dangerSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  errorText: {
+    color: colors.danger,
+    fontSize: 12,
+    fontWeight: "500",
+    flexShrink: 1,
+  },
   seekBlock: {
     gap: 0,
   },
   timeRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    marginTop: -6,
+    marginTop: -4,
   },
   timeText: {
     color: colors.textMuted,
@@ -349,8 +470,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 999,
-    paddingHorizontal: 16,
-    height: 40,
+    paddingHorizontal: 18,
+    minHeight: 44,
   },
   modePillActive: {
     backgroundColor: colors.accentSoft,

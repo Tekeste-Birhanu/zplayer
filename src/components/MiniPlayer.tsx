@@ -1,5 +1,13 @@
 import { useEffect, useRef } from "react";
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import type { MusicTrack } from "../data/mockMedia";
 import { colors } from "../theme";
 import { formatTime } from "../utils/format";
@@ -14,6 +22,7 @@ export default function MiniPlayer({
   onPrevious,
   onToggle,
   onNext,
+  onDismiss,
 }: {
   track: MusicTrack;
   isPlaying: boolean;
@@ -22,17 +31,29 @@ export default function MiniPlayer({
   onPrevious: () => void;
   onToggle: () => void;
   onNext: () => void;
+  onDismiss: () => void;
 }) {
-  const pct = track.duration > 0 ? Math.min(100, (progress / track.duration) * 100) : 0;
+  const pct =
+    track.duration > 0 ? Math.min(100, (progress / track.duration) * 100) : 0;
   const enterAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.timing(enterAnim, {
-      toValue: 1,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduce) => {
+        if (reduce) {
+          enterAnim.setValue(1);
+          return;
+        }
+        Animated.timing(enterAnim, {
+          toValue: 1,
+          duration: 200,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start();
+      })
+      .catch(() => {
+        enterAnim.setValue(1);
+      });
   }, [enterAnim]);
 
   return (
@@ -43,62 +64,98 @@ export default function MiniPlayer({
           {
             translateY: enterAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [20, 0],
+              outputRange: [16, 0],
             }),
           },
         ],
       }}
     >
-      <Pressable style={styles.container} onPress={onOpen}>
-      <View style={styles.progressTrack}>
-        <View style={[styles.progressFill, { width: `${pct}%` }]} />
-      </View>
-
-      <View style={styles.content}>
-        <MediaArtwork color={track.color} active />
-        <View style={styles.copy}>
-          <Text style={styles.title} numberOfLines={1}>
-            {track.name}
-          </Text>
-          <Text style={styles.meta}>
-            {formatTime(progress)} / {formatTime(track.duration)}
-          </Text>
+      <Pressable
+        style={({ pressed }) => [styles.container, pressed && styles.rowPressed]}
+        onPress={onOpen}
+        accessibilityRole="button"
+        accessibilityLabel={`Now playing ${track.name}. Tap to open player`}
+      >
+        <View style={styles.progressTrack}>
+          <View style={[styles.progressFill, { width: `${pct}%` }]} />
         </View>
 
-        <Pressable
-          style={styles.stepButton}
-          onPress={(e) => {
-            e.stopPropagation();
-            onPrevious();
-          }}
-          accessibilityLabel="Previous track"
-        >
-          <Icon name="previous" size={20} color={colors.text} />
-        </Pressable>
+        <View style={styles.content}>
+          <MediaArtwork color={track.color} active />
+          <View style={styles.copy}>
+            <Text style={styles.title} numberOfLines={1}>
+              {track.name}
+            </Text>
+            <Text style={styles.meta}>
+              {formatTime(progress)} / {formatTime(track.duration)}
+            </Text>
+          </View>
 
-        <Pressable
-          style={styles.playButton}
-          onPress={(e) => {
-            e.stopPropagation();
-            onToggle();
-          }}
-          accessibilityLabel={isPlaying ? "Pause" : "Play"}
-        >
-          <Icon name={isPlaying ? "pause" : "play"} size={18} color={colors.bg} />
-        </Pressable>
+          <Pressable
+            style={({ pressed }) => [
+              styles.stepButton,
+              pressed && styles.btnPressed,
+            ]}
+            hitSlop={6}
+            onPress={(e) => {
+              e.stopPropagation();
+              onPrevious();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Previous track"
+          >
+            <Icon name="previous" size={20} color={colors.text} />
+          </Pressable>
 
-        <Pressable
-          style={styles.stepButton}
-          onPress={(e) => {
-            e.stopPropagation();
-            onNext();
-          }}
-          accessibilityLabel="Next track"
-        >
-          <Icon name="next" size={20} color={colors.text} />
-        </Pressable>
-      </View>
-    </Pressable>
+          <Pressable
+            style={({ pressed }) => [
+              styles.playButton,
+              pressed && styles.btnPressed,
+            ]}
+            hitSlop={4}
+            onPress={(e) => {
+              e.stopPropagation();
+              onToggle();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={isPlaying ? "Pause" : "Play"}
+          >
+            <Icon name={isPlaying ? "pause" : "play"} size={18} color={colors.bg} />
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.stepButton,
+              pressed && styles.btnPressed,
+            ]}
+            hitSlop={6}
+            onPress={(e) => {
+              e.stopPropagation();
+              onNext();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Next track"
+          >
+            <Icon name="next" size={20} color={colors.text} />
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.dismissButton,
+              pressed && styles.btnPressed,
+            ]}
+            hitSlop={8}
+            onPress={(e) => {
+              e.stopPropagation();
+              onDismiss();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Close mini player"
+          >
+            <Icon name="close" size={18} color={colors.textMuted} />
+          </Pressable>
+        </View>
+      </Pressable>
     </Animated.View>
   );
 }
@@ -108,6 +165,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceElevated,
     borderTopWidth: 1,
     borderColor: colors.border,
+  },
+  rowPressed: {
+    opacity: 0.92,
+  },
+  btnPressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.94 }],
   },
   progressTrack: {
     height: 2,
@@ -123,7 +187,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 16,
     paddingVertical: 8,
-    gap: 12,
+    gap: 10,
   },
   copy: {
     flex: 1,
@@ -153,5 +217,13 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
+  },
+  dismissButton: {
+    width: 32,
+    height: 36,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: -4,
   },
 });

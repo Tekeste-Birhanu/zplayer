@@ -114,6 +114,11 @@ export default function SeekBar({
       onResponderTerminate={handleTerminate}
       accessibilityRole="adjustable"
       accessibilityLabel={accessibilityLabel}
+      accessibilityValue={{
+        min: 0,
+        max: Math.round(safeMax),
+        now: Math.round(value),
+      }}
     >
       <View
         style={[
@@ -180,7 +185,7 @@ export default function SeekBar({
 const styles = StyleSheet.create({
   touchArea: {
     width: "100%",
-    height: 40,
+    height: 48,
     justifyContent: "center",
   },
   track: {

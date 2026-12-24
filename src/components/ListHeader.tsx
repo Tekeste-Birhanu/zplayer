@@ -34,6 +34,7 @@ export default function ListHeader({
             source={require("../../assets/brand-mark.png")}
             style={styles.brandLogo}
             resizeMode="contain"
+            accessibilityIgnoresInvertColors
           />
           <Text style={styles.brandTitle}>zplayer</Text>
         </View>
@@ -52,14 +53,33 @@ export default function ListHeader({
             placeholder={`Search ${eyebrow.toLowerCase()}`}
             placeholderTextColor={colors.textDim}
             returnKeyType="search"
-            clearButtonMode="while-editing"
+            accessibilityLabel={`Search ${eyebrow.toLowerCase()}`}
           />
+          {query.length > 0 && (
+            <Pressable
+              style={({ pressed }) => [
+                styles.clearBtn,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => onQuery("")}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Icon name="close" size={18} color={colors.textMuted} />
+            </Pressable>
+          )}
         </View>
 
         <Pressable
-          style={({ pressed }) => [styles.sortButton, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.sortButton,
+            pressed && styles.sortPressed,
+          ]}
           onPress={cycleSort}
-          accessibilityLabel={`Sort by ${sort}. Tap to switch`}
+          accessibilityRole="button"
+          accessibilityLabel={`Sort by ${sort}`}
+          accessibilityHint="Cycles between Name, Date, and Duration"
         >
           <Icon name="sort" size={16} color={colors.accent} />
           <Text style={styles.sortText}>{sort}</Text>
@@ -120,15 +140,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 44,
+    paddingLeft: 12,
+    paddingRight: 6,
+    minHeight: 48,
     gap: 8,
   },
   searchInput: {
     flex: 1,
     color: colors.text,
     fontSize: 15,
-    paddingVertical: 0,
+    paddingVertical: 8,
+  },
+  clearBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
   },
   sortButton: {
     flexDirection: "row",
@@ -138,8 +166,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 44,
+    paddingHorizontal: 14,
+    minHeight: 48,
+  },
+  sortPressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.97 }],
   },
   sortText: {
     color: colors.text,
@@ -147,6 +179,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   pressed: {
-    opacity: 0.75,
+    opacity: 0.72,
   },
 });

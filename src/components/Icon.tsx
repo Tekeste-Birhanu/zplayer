@@ -2,9 +2,11 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { colors } from "../theme";
 
 export type IconName =
+  | "alert"
   | "arrowDown"
   | "back"
   | "brightness"
+  | "close"
   | "forward10"
   | "more"
   | "music"
@@ -34,12 +36,16 @@ export default function Icon({
   color?: string;
 }) {
   switch (name) {
+    case "alert":
+      return <Ionicons name="alert-circle-outline" size={size} color={color} />;
     case "arrowDown":
       return <Ionicons name="chevron-down" size={size} color={color} />;
     case "back":
       return <Ionicons name="chevron-back" size={size} color={color} />;
     case "brightness":
       return <Ionicons name="sunny-outline" size={size} color={color} />;
+    case "close":
+      return <Ionicons name="close-circle" size={size} color={color} />;
     case "forward10":
       return <MaterialCommunityIcons name="fast-forward-10" size={size} color={color} />;
     case "rewind10":
