@@ -18,6 +18,7 @@ import FileActionModals, {
   type ActionTarget,
 } from "./src/components/FileActionModals";
 import Icon from "./src/components/Icon";
+import LaunchScreen from "./src/components/LaunchScreen";
 import type { SortMode } from "./src/components/ListHeader";
 import MiniPlayer from "./src/components/MiniPlayer";
 import MusicListScreen from "./src/components/MusicListScreen";
@@ -52,8 +53,10 @@ export default function App() {
     Platform.OS === "web" ? mockVideos : [],
   );
   const [isScanning, setIsScanning] = useState(Platform.OS !== "web");
+  const [launchReady, setLaunchReady] = useState(false);
+  const [launchStatus, setLaunchStatus] = useState("Loading your library…");
   const [permissionDenied, setPermissionDenied] = useState(false);
-  const [musicSort, setMusicSort] = useState<SortMode>("Date");
+  const [musicSort, setMusicSort] = useState<SortMode>("Name");
   const [musicShuffled, setMusicShuffled] = useState(false);
 
   const [selectedMusicId, setSelectedMusicId] = useState<string | null>(null);
@@ -72,14 +75,25 @@ export default function App() {
   const lastAudioUriRef = useRef<string | null>(null);
 
   const loadLibrary = useCallback(async () => {
+    const startTime = Date.now();
+    const finishLaunch = () => {
+      const elapsed = Date.now() - startTime;
+      const remaining = Math.max(0, 450 - elapsed);
+      setTimeout(() => setLaunchReady(true), remaining);
+    };
+
     if (Platform.OS === "web") {
       setIsScanning(false);
+      finishLaunch();
       return;
     }
 
     setIsScanning(true);
+    setLaunchStatus("Loading your library…");
+
     const cached = await loadCachedMedia();
-    if (cached.music.length > 0 || cached.videos.length > 0) {
+    const hasCache = cached.music.length > 0 || cached.videos.length > 0;
+    if (hasCache) {
       setMusic(cached.music);
       setVideos(cached.videos);
     }
@@ -92,21 +106,39 @@ export default function App() {
     }
 
     setPermissionDenied(false);
+    if (hasCache) {
+      finishLaunch();
+    } else {
+      setLaunchStatus("Scanning audio & video…");
+    }
+
+    let firstBatchHandled = hasCache;
     try {
       await scanDeviceMedia({
         onMusicUpdate: (nextMusic, isComplete) => {
           if (isComplete || nextMusic.length > 0) {
             setMusic(nextMusic);
           }
+          if (!firstBatchHandled) {
+            firstBatchHandled = true;
+            finishLaunch();
+          }
         },
         onVideoUpdate: (nextVideos, isComplete) => {
           if (isComplete || nextVideos.length > 0) {
             setVideos(nextVideos);
           }
+          if (!firstBatchHandled) {
+            firstBatchHandled = true;
+            finishLaunch();
+          }
         },
       });
     } finally {
       setIsScanning(false);
+      if (!firstBatchHandled) {
+        finishLaunch();
+      }
     }
   }, []);
 
@@ -629,6 +661,13 @@ export default function App() {
           onClose={() => setActionTarget(null)}
           onRename={renameFile}
           onDelete={deleteFile}
+        />
+
+        <LaunchScreen
+          ready={launchReady}
+          permissionDenied={permissionDenied}
+          statusText={launchStatus}
+          onRequestPermission={loadLibrary}
         />
       </SafeAreaView>
     </SafeAreaProvider>

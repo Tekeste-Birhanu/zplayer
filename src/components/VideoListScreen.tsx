@@ -133,7 +133,7 @@ export default memo(function VideoListScreen({
   const { width } = useWindowDimensions();
   const numColumns = width >= 900 ? 4 : width >= 600 ? 3 : 2;
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<SortMode>("Date");
+  const [sort, setSort] = useState<SortMode>("Name");
 
   const filtered = useMemo(() => {
     const result = items.filter((item) =>
